@@ -1,0 +1,11 @@
+.DS_Store
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+web/node_modules/
+web/dist/
+server/target/
+server/.idea/
+server/*.iml
