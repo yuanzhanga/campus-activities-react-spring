@@ -26,6 +26,7 @@ public class DemoDataInitializer {
                                          PasswordEncoder passwordEncoder) {
         return args -> {
             if (userRepository.count() > 0) {
+                ensureCommitteeClub(userRepository, clubRepository);
                 return;
             }
             String password = passwordEncoder.encode("CampusDemo26!");
@@ -89,6 +90,23 @@ public class DemoDataInitializer {
             RegistrationEntity endedCheckin = new RegistrationEntity(ended, student, "CHECKED_IN");
             endedCheckin.setCheckedInAt(now.minusDays(5).withHour(14).withMinute(5));
             registrationRepository.save(endedCheckin);
+            ensureCommitteeClub(userRepository, clubRepository);
         };
+    }
+
+    /**
+     * 团委发布校级活动需要一个活动主体；单独建系统社团，避免活动主表的社团字段为空。
+     * 已有数据库也要补建，因此不能放在首次初始化分支里。
+     */
+    private void ensureCommitteeClub(UserRepository userRepository, ClubRepository clubRepository) {
+        if (clubRepository.findBySystemOwnedTrue().isPresent()) {
+            return;
+        }
+        userRepository.findByUsernameAndEnabledTrue("committee").ifPresent(admin -> {
+            ClubEntity club = new ClubEntity("校团委", "校级活动", "校团委", admin, "团委直属活动，由团委直接发布并协调场地。");
+            club.setSystemOwned(true);
+            club.setGrade("EXCELLENT");
+            clubRepository.save(club);
+        });
     }
 }

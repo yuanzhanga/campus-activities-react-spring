@@ -70,3 +70,7 @@ export async function askActivity(id: number, question: string) {
   const response = await api.post<ApiEnvelope<{ answer: string; source: string }>>(`/activities/${id}/questions`, { question });
   return { ...response, data: response.data.data };
 }
+
+export async function markNotificationsRead() {
+  return api.post('/notifications/read');
+}

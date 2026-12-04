@@ -9,6 +9,7 @@ import {
   getWorkspace,
   login,
   logout,
+  markNotificationsRead,
   openCheckin,
   projectDecision,
   publishActivity,
@@ -235,7 +236,8 @@ function ActivityDialog({
   const isOwner = user.role === 'ORGANIZER';
   const canProjectApprove = user.role === 'COMMITTEE' && activity.projectStatus === 'PENDING';
   const canVenueApprove = user.role === 'VENUE' && activity.projectStatus === 'APPROVED' && activity.venueStatus === 'PENDING';
-  const canPublish = isOwner && activity.projectStatus === 'APPROVED' && activity.venueStatus === 'APPROVED';
+  const canPublish = (isOwner || user.role === 'COMMITTEE') && activity.status === 'DRAFT'
+    && activity.projectStatus === 'APPROVED' && activity.venueStatus === 'APPROVED';
   const canRegister = isStudent && activity.status === 'OPEN' && !activity.myStatus;
   const canDrop = isStudent && ['REGISTERED', 'WAITING'].includes(activity.myStatus ?? '');
 
@@ -308,16 +310,19 @@ function ActivityDialog({
 
 function CreateActivityDialog({
   workspace,
+  user,
   onClose,
   onCreated,
 }: {
   workspace: Workspace;
+  user: User;
   onClose: () => void;
   onCreated: () => Promise<void>;
 }) {
+  const isCommittee = user.role === 'COMMITTEE';
   const qualifiedClubs = workspace.clubs.filter((club) => ['QUALIFIED', 'EXCELLENT'].includes(club.grade) && club.status === 'APPROVED');
   const [form, setForm] = useState({
-    clubId: qualifiedClubs[0]?.id ?? '',
+    clubId: isCommittee ? '' : qualifiedClubs[0]?.id ?? '',
     title: '',
     category: categories[0],
     description: '',
@@ -341,14 +346,16 @@ function CreateActivityDialog({
     try {
       await createActivity({
         ...form,
-        clubId: Number(form.clubId),
+        clubId: form.clubId === '' ? null : Number(form.clubId),
         venueId: Number(form.venueId),
         capacity: Number(form.capacity),
         budgetTotal: Number(form.budgetTotal),
         startAt: `${form.startAt}:00`,
         endAt: `${form.endAt}:00`,
       });
-      window.alert('活动方案已提交，等待团委和场地管理员审批。');
+      window.alert(isCommittee
+        ? '校级活动已提交，立案自动通过，等场地管理员审批后即可发布。'
+        : '活动方案已提交，等待团委和场地管理员审批。');
       await onCreated();
       onClose();
     } catch (reason) {
@@ -365,10 +372,12 @@ function CreateActivityDialog({
   return (
     <div className="modal-backdrop" role="presentation">
       <section className="modal large-modal" role="dialog" aria-modal="true">
-        <div className="modal-header"><div><p className="eyebrow dark">NEW ACTIVITY</p><h2>申报活动</h2></div><button className="icon-button" onClick={onClose}>×</button></div>
+        <div className="modal-header"><div><p className="eyebrow dark">NEW ACTIVITY</p><h2>{isCommittee ? '发布校级活动' : '申报活动'}</h2></div><button className="icon-button" onClick={onClose}>×</button></div>
         <form className="modal-body form-grid" onSubmit={submit}>
           {error && <p className="form-error full-column">{error}</p>}
-          <label>申报社团<select value={form.clubId} onChange={(event) => change('clubId', event.target.value)} required>{qualifiedClubs.map((club) => <option key={club.id} value={club.id}>{club.name}</option>)}</select></label>
+          {isCommittee
+            ? <p className="access-note full-column">以「校团委」名义发布，团委本身就是立项审批方，提交后直接进入场地审批。</p>
+            : <label>申报社团<select value={form.clubId} onChange={(event) => change('clubId', event.target.value)} required>{qualifiedClubs.map((club) => <option key={club.id} value={club.id}>{club.name}</option>)}</select></label>}
           <label>活动主题<input value={form.title} onChange={(event) => change('title', event.target.value)} maxLength={100} required /></label>
           <label>活动类型<select value={form.category} onChange={(event) => change('category', event.target.value)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
           <label>活动场地<select value={form.venueId} onChange={(event) => change('venueId', event.target.value)} required>{workspace.venues.map((venue) => <option key={venue.id} value={venue.id}>{venue.name} · {venue.capacity} 人</option>)}</select></label>
@@ -388,18 +397,24 @@ function CreateActivityDialog({
   );
 }
 
-function Sidebar({ current, onChange, user }: { current: string; onChange: (value: string) => void; user: User }) {
+function Sidebar({ current, onChange, user, unread }: { current: string; onChange: (value: string) => void; user: User; unread: number }) {
   const items = [
     ['overview', '工作台'],
     ['activities', '校园活动'],
     ['clubs', '社团档案'],
     ['venues', '场地日历'],
+    ['notifications', '站内消息'],
     ...(user.role === 'LEADER' || user.role === 'COMMITTEE' ? [['reports', '统计报表']] : []),
   ];
   return (
     <aside className="sidebar">
       <div className="sidebar-brand"><span className="brand-mark small-mark">校</span><div><strong>校园活动平台</strong><small>EDU-09 · 2026</small></div></div>
-      <nav className="sidebar-nav">{items.map(([id, label]) => <button key={id} className={current === id ? 'active' : ''} onClick={() => onChange(id)}>{label}</button>)}</nav>
+      <nav className="sidebar-nav">{items.map(([id, label]) => (
+        <button key={id} className={current === id ? 'active' : ''} onClick={() => onChange(id)}>
+          <span>{label}</span>
+          {id === 'notifications' && unread > 0 && <span className="nav-badge">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+      ))}</nav>
       <div className="sidebar-foot"><span className="muted">当前身份</span><strong>{roleLabels[user.role]}</strong><small>{user.name}</small></div>
     </aside>
   );
@@ -434,6 +449,19 @@ function WorkspaceApp({ initial }: { initial: Workspace }) {
     window.location.reload();
   }
 
+  // 每 30 秒静默拉一次，让新发布的活动和未读消息不用手动刷新就能出现
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      getWorkspace().then(setWorkspace).catch(() => undefined);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  async function markRead() {
+    await markNotificationsRead();
+    await refresh();
+  }
+
   const filteredActivities = useMemo(() => workspace.activities.filter((activity) => {
     const text = `${activity.title} ${activity.clubName} ${activity.venueName}`.toLowerCase();
     return (!search || text.includes(search.toLowerCase())) && (!category || activity.category === category);
@@ -452,24 +480,26 @@ function WorkspaceApp({ initial }: { initial: Workspace }) {
     activities: ['校园活动', '查看活动、审批状态和参与情况。'],
     clubs: ['社团档案', '统一管理社团注册、年审和成员。'],
     venues: ['场地日历', '查看场地容量和已占用时段。'],
+    notifications: ['站内消息', '活动发布与审批结果会在这里提醒。'],
     reports: ['统计报表', '掌握活动参与和社团运行情况。'],
-  }[view as 'overview' | 'activities' | 'clubs' | 'venues' | 'reports'] ?? ['工作台', ''];
+  }[view as 'overview' | 'activities' | 'clubs' | 'venues' | 'notifications' | 'reports'] ?? ['工作台', ''];
 
   return (
     <div className="app-shell">
-      <Sidebar current={view} onChange={setView} user={workspace.user} />
+      <Sidebar current={view} onChange={setView} user={workspace.user} unread={workspace.unreadCount} />
       <main className="main-content">
         <header className="topbar">
           <div><span className="eyebrow dark">TUESDAY · 01 DEC 2026</span><strong>{header[0]}</strong></div>
           <div className="topbar-actions"><button className="button subtle" onClick={() => void refresh()} disabled={refreshing}>{refreshing ? '刷新中…' : '刷新数据'}</button><button className="avatar" title="退出登录" onClick={() => void signOut()}>{workspace.user.name.slice(0, 1)}</button></div>
         </header>
         <div className="page-content">
-          <div className="page-heading"><div><h1>{header[0]}</h1><p className="muted">{header[1]}</p></div>{workspace.user.role === 'ORGANIZER' && <button className="button primary" onClick={() => setCreateOpen(true)}>＋ 申报活动</button>}</div>
+          <div className="page-heading"><div><h1>{header[0]}</h1><p className="muted">{header[1]}</p></div>{(workspace.user.role === 'ORGANIZER' || workspace.user.role === 'COMMITTEE') && <button className="button primary" onClick={() => setCreateOpen(true)}>＋ 发布活动</button>}</div>
           {error && <div className="inline-error">{error}<button onClick={() => setError('')}>×</button></div>}
           {view === 'overview' && <Overview workspace={workspace} pending={pendingActivities} recommended={recommended} onOpen={setSelected} onView={setView} />}
           {view === 'activities' && <ActivitiesPage activities={filteredActivities} search={search} category={category} onSearch={setSearch} onCategory={setCategory} onOpen={setSelected} />}
           {view === 'clubs' && <ClubsPage workspace={workspace} />}
           {view === 'venues' && <VenuesPage workspace={workspace} onOpen={setSelected} />}
+          {view === 'notifications' && <NotificationsPage workspace={workspace} onOpen={setSelected} onMarkRead={markRead} />}
           {view === 'reports' && <ReportsPage workspace={workspace} />}
         </div>
       </main>
@@ -477,7 +507,7 @@ function WorkspaceApp({ initial }: { initial: Workspace }) {
         const next = await refresh();
         setSelected(next?.activities.find((item) => item.id === selected.id) ?? null);
       }} />}
-      {createOpen && <CreateActivityDialog workspace={workspace} onClose={() => setCreateOpen(false)} onCreated={async () => { await refresh(); }} />}
+      {createOpen && <CreateActivityDialog workspace={workspace} user={workspace.user} onClose={() => setCreateOpen(false)} onCreated={async () => { await refresh(); }} />}
     </div>
   );
 }
@@ -511,6 +541,41 @@ function ClubsPage({ workspace }: { workspace: Workspace }) {
 
 function VenuesPage({ workspace, onOpen }: { workspace: Workspace; onOpen: (activity: Activity) => void }) {
   return <div className="venue-grid">{workspace.venues.map((venue) => <section className="panel venue-card" key={venue.id}><div className="panel-heading"><div><span className="eyebrow dark">VENUE {String(venue.id).padStart(2, '0')}</span><h2>{venue.name}</h2></div><span className="pill positive">{venue.capacity} 人</span></div><p className="muted">{venue.address}</p><div className="venue-hours"><span>开放时间</span><strong>{formatMinutes(venue.openMinute)} – {formatMinutes(venue.closeMinute)}</strong></div><div className="venue-bookings"><span className="muted">已安排活动</span>{workspace.activities.filter((activity) => activity.venueId === venue.id && activity.status !== 'CANCELLED').slice(0, 3).map((activity) => <button key={activity.id} onClick={() => onOpen(activity)}>{activity.title}<small>{formatDate(activity.startAt)}</small></button>)}</div></section>)}</div>;
+}
+
+function NotificationsPage({
+  workspace,
+  onOpen,
+  onMarkRead,
+}: {
+  workspace: Workspace;
+  onOpen: (activity: Activity) => void;
+  onMarkRead: () => Promise<void>;
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <div><span className="eyebrow dark">MESSAGES</span><h2>站内消息（{workspace.unreadCount} 条未读）</h2></div>
+        {workspace.unreadCount > 0 && <button className="button secondary" onClick={() => void onMarkRead()}>全部标为已读</button>}
+      </div>
+      <div className="notice-list">
+        {workspace.notifications.length === 0 && <Empty text="暂时没有消息，活动发布后会在这里提醒。" />}
+        {workspace.notifications.map((item) => {
+          const activity = workspace.activities.find((candidate) => candidate.id === item.activityId);
+          return (
+            <article className={`notice-item${item.readAt ? '' : ' unread'}`} key={item.id}>
+              <span className="notice-dot" aria-hidden="true" />
+              <div className="notice-copy">
+                <strong>{item.message}</strong>
+                <small>{formatDate(item.createdAt)}</small>
+              </div>
+              {activity && <button className="text-button" onClick={() => onOpen(activity)}>查看活动 →</button>}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 function ReportsPage({ workspace }: { workspace: Workspace }) {

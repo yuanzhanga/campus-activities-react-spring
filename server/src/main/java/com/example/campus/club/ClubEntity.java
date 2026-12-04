@@ -31,6 +31,9 @@ public class ClubEntity {
     @Column(nullable = false, length = 500)
     private String charter;
 
+    @Column(nullable = false)
+    private boolean systemOwned = false;
+
     protected ClubEntity() {
     }
 
@@ -50,6 +53,8 @@ public class ClubEntity {
     public String getStatus() { return status; }
     public String getGrade() { return grade; }
     public String getCharter() { return charter; }
+    public boolean isSystemOwned() { return systemOwned; }
+    public void setSystemOwned(boolean systemOwned) { this.systemOwned = systemOwned; }
     public void setStatus(String status) { this.status = status; }
     public void setGrade(String grade) { this.grade = grade; }
 }

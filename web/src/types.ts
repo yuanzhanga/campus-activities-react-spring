@@ -58,6 +58,14 @@ export interface Venue {
   offCampus: boolean;
 }
 
+export interface Notification {
+  id: number;
+  activityId: number;
+  message: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
 export interface Workspace {
   user: User;
   stats: {
@@ -70,4 +78,6 @@ export interface Workspace {
   clubs: Club[];
   venues: Venue[];
   recommendations: Activity[];
+  notifications: Notification[];
+  unreadCount: number;
 }

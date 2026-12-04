@@ -18,7 +18,7 @@ public final class ApiDtos {
     }
 
     public record CreateActivityRequest(
-        @NotNull Long clubId,
+        Long clubId,
         @NotBlank @Size(max = 150) String title,
         @NotBlank @Size(max = 30) String category,
         @NotBlank @Size(max = 3000) String description,
@@ -104,13 +104,24 @@ public final class ApiDtos {
     public record StatsResponse(int publishedActivities, int openActivities, int pendingActivities, long registeredCount) {
     }
 
+    public record NotificationResponse(
+        Long id,
+        Long activityId,
+        String message,
+        LocalDateTime createdAt,
+        LocalDateTime readAt
+    ) {
+    }
+
     public record WorkspaceResponse(
         UserResponse user,
         StatsResponse stats,
         List<ActivityResponse> activities,
         List<ClubResponse> clubs,
         List<VenueResponse> venues,
-        List<ActivityResponse> recommendations
+        List<ActivityResponse> recommendations,
+        List<NotificationResponse> notifications,
+        long unreadCount
     ) {
     }
 

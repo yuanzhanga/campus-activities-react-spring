@@ -77,7 +77,8 @@ h3 { font-size: 1rem; }
 .sidebar-brand strong { font-size: .9rem; }
 .sidebar-brand small { color: var(--muted); font-size: .72rem; margin-top: 2px; }
 .sidebar-nav { display: grid; gap: 4px; }
-.sidebar-nav button { background: transparent; border: 0; color: var(--muted); padding: 11px 12px; text-align: left; }
+.sidebar-nav button { align-items: center; background: transparent; border: 0; color: var(--muted); display: flex; justify-content: space-between; padding: 11px 12px; text-align: left; }
+.nav-badge { background: #c2413f; border-radius: 999px; color: #fff; font-size: .7rem; font-weight: 700; line-height: 1; padding: 3px 6px; }
 .sidebar-nav button:hover { background: #f3f7f5; color: var(--ink); }
 .sidebar-nav button.active { background: var(--green-light); color: var(--green); font-weight: 750; }
 .sidebar-foot { border-top: 1px solid var(--line); display: grid; gap: 3px; margin-top: auto; padding: 15px 8px 0; }
@@ -147,6 +148,16 @@ td small { color: var(--muted); font-size: .75rem; margin-top: 3px; }
 .table-progress { align-items: center; display: flex; gap: 8px; min-width: 120px; }
 progress { accent-color: var(--green); height: 8px; width: 80px; }
 .empty-state { color: var(--muted); padding: 30px; text-align: center; }
+.notice-list { display: grid; }
+.notice-item { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 10px; padding: 13px 0; }
+.notice-item:last-child { border-bottom: 0; }
+.notice-dot { background: #cbd8d3; border-radius: 50%; flex: 0 0 8px; height: 8px; }
+.notice-item.unread .notice-dot { background: #c2413f; }
+.notice-copy { flex: 1; min-width: 0; }
+.notice-copy strong { display: block; font-size: .92rem; font-weight: 500; overflow-wrap: anywhere; }
+.notice-copy small { color: var(--muted); font-size: .78rem; }
+.notice-item.unread .notice-copy strong { font-weight: 700; }
+.notice-item .text-button { flex: none; font-size: .82rem; }
 
 .modal-backdrop { align-items: center; background: #16372e94; display: flex; inset: 0; justify-content: center; padding: 16px; position: fixed; z-index: 5; }
 .modal { background: #fff; border-radius: 8px; box-shadow: 0 25px 80px #102d2545; max-height: calc(100vh - 32px); max-width: 770px; overflow: auto; width: 100%; }

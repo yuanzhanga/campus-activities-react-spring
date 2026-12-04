@@ -4,6 +4,8 @@ import com.example.campus.api.ApiDtos.*;
 import com.example.campus.club.ClubEntity;
 import com.example.campus.club.ClubRepository;
 import com.example.campus.common.BusinessException;
+import com.example.campus.notification.NotificationEntity;
+import com.example.campus.notification.NotificationRepository;
 import com.example.campus.user.UserEntity;
 import com.example.campus.user.UserEntity.Role;
 import com.example.campus.user.UserRepository;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
@@ -27,25 +30,40 @@ public class ActivityService {
     private final ClubRepository clubRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
+    private final NotificationRepository notificationRepository;
 
     public ActivityService(ActivityRepository activityRepository, RegistrationRepository registrationRepository,
                            FeedbackRepository feedbackRepository, ClubRepository clubRepository,
-                           VenueRepository venueRepository, UserRepository userRepository) {
+                           VenueRepository venueRepository, UserRepository userRepository,
+                           NotificationRepository notificationRepository) {
         this.activityRepository = activityRepository;
         this.registrationRepository = registrationRepository;
         this.feedbackRepository = feedbackRepository;
         this.clubRepository = clubRepository;
         this.venueRepository = venueRepository;
         this.userRepository = userRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     @Transactional
     public ActivityEntity create(UserEntity user, CreateActivityRequest request) {
-        requireRole(user, Role.ORGANIZER);
-        ClubEntity club = clubRepository.findById(request.clubId())
-            .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "社团不存在"));
-        if (!Objects.equals(club.getOwner().getId(), user.getId())) {
-            throw error(HttpStatus.FORBIDDEN, "只能管理自己负责的社团");
+        if (user.getRole() != Role.ORGANIZER && user.getRole() != Role.COMMITTEE) {
+            throw error(HttpStatus.FORBIDDEN, "当前账号没有该操作权限");
+        }
+        ClubEntity club;
+        if (request.clubId() == null) {
+            if (user.getRole() != Role.COMMITTEE) {
+                throw error(HttpStatus.BAD_REQUEST, "请选择申报社团");
+            }
+            // 团委发布校级活动时归到系统社团，避免活动主表出现空社团
+            club = clubRepository.findBySystemOwnedTrue()
+                .orElseThrow(() -> error(HttpStatus.CONFLICT, "校团委活动主体尚未初始化，请重启后端"));
+        } else {
+            club = clubRepository.findById(request.clubId())
+                .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "社团不存在"));
+            if (user.getRole() == Role.ORGANIZER && !Objects.equals(club.getOwner().getId(), user.getId())) {
+                throw error(HttpStatus.FORBIDDEN, "只能管理自己负责的社团");
+            }
         }
         if (!"APPROVED".equals(club.getStatus()) || !List.of("QUALIFIED", "EXCELLENT").contains(club.getGrade())) {
             throw error(HttpStatus.CONFLICT, "社团注册通过且年审合格后才能申报活动");
@@ -58,6 +76,11 @@ public class ActivityService {
             blankToNull(request.audienceGrade()), request.startAt(), request.endAt(), request.capacity(),
             request.safetyPlan() == null ? "" : request.safetyPlan(), request.externalGuests(), request.budgetTotal()
         );
+        if (user.getRole() == Role.COMMITTEE) {
+            // 团委本身就是立项审批方，自己发布的活动不再走一次自审
+            activity.setProjectStatus("APPROVED");
+            activity.setProjectNote("团委直接申报，立项自动通过");
+        }
         return activityRepository.save(activity);
     }
 
@@ -94,7 +117,24 @@ public class ActivityService {
         requireOwnerOrCommittee(user, activity);
         requireStatus(activity.getProjectStatus(), "APPROVED", "立项审核尚未通过");
         requireStatus(activity.getVenueStatus(), "APPROVED", "场地审核尚未通过");
+        requireStatus(activity.getStatus(), "DRAFT", "活动已经发布，无需重复发布");
         activity.setStatus("OPEN");
+        notifyStudents(activity);
+    }
+
+    private void notifyStudents(ActivityEntity activity) {
+        String message = String.format("「%s」已发布：%s 至 %s，地点 %s，名额 %d 人，可在活动列表中报名。",
+            activity.getTitle(),
+            activity.getStartAt().format(DateTimeFormatter.ofPattern("MM-dd HH:mm")),
+            activity.getEndAt().format(DateTimeFormatter.ofPattern("HH:mm")),
+            activity.getVenue().getName(),
+            activity.getCapacity());
+        for (UserEntity student : userRepository.findAllByRole(Role.STUDENT)) {
+            if (activity.getAudienceGrade() != null && !activity.getAudienceGrade().equals(student.getYear())) {
+                continue;
+            }
+            notificationRepository.save(new NotificationEntity(student, activity.getId(), message));
+        }
     }
 
     @Transactional

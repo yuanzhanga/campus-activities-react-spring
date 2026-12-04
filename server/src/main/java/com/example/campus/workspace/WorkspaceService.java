@@ -6,6 +6,7 @@ import com.example.campus.club.ClubEntity;
 import com.example.campus.club.ClubMemberRepository;
 import com.example.campus.club.ClubRepository;
 import com.example.campus.common.BusinessException;
+import com.example.campus.notification.NotificationRepository;
 import com.example.campus.user.UserEntity;
 import com.example.campus.user.UserEntity.Role;
 import com.example.campus.user.UserRepository;
@@ -26,16 +27,19 @@ public class WorkspaceService {
     private final ClubMemberRepository clubMemberRepository;
     private final VenueRepository venueRepository;
     private final UserRepository userRepository;
+    private final NotificationRepository notificationRepository;
 
     public WorkspaceService(ActivityRepository activityRepository, RegistrationRepository registrationRepository,
                             ClubRepository clubRepository, ClubMemberRepository clubMemberRepository,
-                            VenueRepository venueRepository, UserRepository userRepository) {
+                            VenueRepository venueRepository, UserRepository userRepository,
+                            NotificationRepository notificationRepository) {
         this.activityRepository = activityRepository;
         this.registrationRepository = registrationRepository;
         this.clubRepository = clubRepository;
         this.clubMemberRepository = clubMemberRepository;
         this.venueRepository = venueRepository;
         this.userRepository = userRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     @Transactional
@@ -60,6 +64,7 @@ public class WorkspaceService {
         StatsResponse stats = new StatsResponse(published, open, pending, registered);
 
         List<ClubResponse> clubs = clubRepository.findAllByOrderByIdAsc().stream()
+            .filter(club -> !club.isSystemOwned() || user.getRole() == Role.COMMITTEE)
             .filter(club -> user.getRole() != Role.ORGANIZER || club.getOwner().getId().equals(user.getId()))
             .map(club -> new ClubResponse(
                 club.getId(), club.getName(), club.getCategory(), club.getAdviser(), club.getOwner().getName(),
@@ -67,19 +72,39 @@ public class WorkspaceService {
             ))
             .toList();
         List<VenueResponse> venues = venueRepository.findAllByOrderByIdAsc().stream().map(this::toVenue).toList();
-        return new WorkspaceResponse(UserResponse.from(user), stats, activityResponses, clubs, venues, recommendations);
+        List<NotificationResponse> notifications = notificationRepository
+            .findTop100ByUserIdOrderByIdDesc(user.getId()).stream()
+            .map(item -> new NotificationResponse(item.getId(), item.getActivityId(), item.getMessage(),
+                item.getCreatedAt(), item.getReadAt()))
+            .toList();
+        long unread = notificationRepository.countByUserIdAndReadAtIsNull(user.getId());
+        return new WorkspaceResponse(UserResponse.from(user), stats, activityResponses, clubs, venues,
+            recommendations, notifications, unread);
     }
 
+    /**
+     * 草稿只对申报人、所属社团负责人和当前待办审批人可见，避免未发布内容提前流出。
+     */
     private List<ActivityEntity> visibleActivities(UserEntity user) {
-        List<ActivityEntity> all = user.getRole() == Role.ORGANIZER
-            ? activityRepository.findAllByClubOwnerIdOrderByStartAtAsc(user.getId())
-            : activityRepository.findAllByOrderByStartAtAsc();
-        return all.stream()
-            .filter(activity -> user.getRole() != Role.STUDENT || "OPEN".equals(activity.getStatus())
-                || "RUNNING".equals(activity.getStatus()) || "ENDED".equals(activity.getStatus()))
-            .filter(activity -> user.getRole() != Role.LEADER || !"DRAFT".equals(activity.getStatus()))
-            .filter(activity -> user.getRole() != Role.COMMITTEE || !"DRAFT".equals(activity.getStatus()))
+        return activityRepository.findAllByOrderByStartAtAsc().stream()
+            .filter(activity -> !"DRAFT".equals(activity.getStatus()) || canReviewDraft(activity, user))
             .toList();
+    }
+
+    private boolean canReviewDraft(ActivityEntity activity, UserEntity user) {
+        if (activity.getSubmittedBy() != null && activity.getSubmittedBy().getId().equals(user.getId())) {
+            return true;
+        }
+        if (user.getRole() == Role.ORGANIZER && activity.getClub() != null
+            && activity.getClub().getOwner().getId().equals(user.getId())) {
+            return true;
+        }
+        if (user.getRole() == Role.COMMITTEE && "PENDING".equals(activity.getProjectStatus())) {
+            return true;
+        }
+        return user.getRole() == Role.VENUE
+            && "APPROVED".equals(activity.getProjectStatus())
+            && "PENDING".equals(activity.getVenueStatus());
     }
 
     private ActivityResponse toActivity(ActivityEntity activity, UserEntity user) {
